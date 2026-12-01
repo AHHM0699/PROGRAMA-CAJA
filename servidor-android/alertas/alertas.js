@@ -160,6 +160,9 @@ async function conectar() {
     browser: Browsers.ubuntu('Chrome'),
   });
   sock.ev.on('creds.update', saveCreds);
+  // 01/12/2026: WhatsApp manda los estados (historias) como nodos <status> que Baileys rc14 no confirma;
+  // sin confirmación la cola se traba y dejan de llegar los mensajes. Se confirman sin leerlos.
+  { const s0 = sock; s0.ws.on('CB:status', (node) => { s0.sendMessageAck(node).catch(() => {}); }); }
   iniciarYapes();
   if (yapes) yapes.engancharSocket(sock);
 
