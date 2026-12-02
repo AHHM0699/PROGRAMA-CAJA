@@ -232,6 +232,14 @@ function crear({ config, log, baileys, logger, getSock }) {
   }
 
   // ── Mensajes del grupo ──────────────────────────────────────────────
+  function esCopiaHD(msg) {
+    if (!msg) return false;
+    if (msg.associatedChildMessage) return true;
+    const a = msg.messageContextInfo && msg.messageContextInfo.messageAssociation;
+    // 5 = HD_VIDEO_DUAL_UPLOAD, 10 = HD_IMAGE_DUAL_UPLOAD
+    return !!(a && (a.associationType === 5 || a.associationType === 10 ||
+      a.associationType === 'HD_IMAGE_DUAL_UPLOAD' || a.associationType === 'HD_VIDEO_DUAL_UPLOAD'));
+  }
   async function procesar(m) {
     const jid = m.key && m.key.remoteJid;
     if (!jid || !jid.endsWith('@g.us') || !m.key.id || vistos.has(m.key.id)) return;
@@ -245,6 +253,9 @@ function crear({ config, log, baileys, logger, getSock }) {
     }
     const ts = Number(m.messageTimestamp || 0) * 1000;
     if (ts && Date.now() - ts > MAX_EDAD_MS) return;
+    // 02/12/2026: las fotos en HD llegan DOS veces (la normal + una copia HD con otro id,
+    // envuelta en associatedChildMessage). La copia no se suma: sería un yape duplicado.
+    if (esCopiaHD(m.message)) { marcar(m.key.id); log('Yapes: copia HD de una foto, se ignora'); return; }
     const c = normalizeMessageContent(m.message) || {};
 
     // Texto que es solo un monto
