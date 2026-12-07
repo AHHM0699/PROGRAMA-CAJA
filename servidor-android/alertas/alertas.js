@@ -136,12 +136,37 @@ const msgRetryCounterCache = {
 let auth = null;
 let reconexion = null;
 
+// 07/12/2026 — caída del sábado 05/12 17:06 al domingo 06/12 13:49 (unas 20 h con error 405).
+// fetchLatestBaileysVersion le pregunta a GitHub la versión de WhatsApp Web y, si GitHub falla, devuelve
+// EN SILENCIO la versión de fábrica de Baileys (vieja), que WhatsApp rechaza con 405. Antes se preguntaba
+// en cada reintento (cada 10 s). Ahora se guarda la última versión buena en wa-version.json, se pregunta
+// como mucho cada 6 h (tras un 405, cada 10 min) y, si GitHub falla, se usa la guardada.
+const VERSION_ARCHIVO = path.join(__dirname, 'wa-version.json');
+function leerVersionWA() { try { return JSON.parse(fs.readFileSync(VERSION_ARCHIVO, 'utf8')); } catch (e) { return {}; } }
+function guardarVersionWA(g) { try { fs.writeFileSync(VERSION_ARCHIVO, JSON.stringify(g)); } catch (e) {} }
+async function versionWhatsApp() {
+  const g = leerVersionWA(), ahora = Date.now();
+  const vence = g.vieja ? 10 * 60e3 : 6 * 3600e3;
+  const toca = ahora - (g.intento || 0) > (g.version ? 10 * 60e3 : 60e3) && (!g.version || ahora - (g.consultado || 0) > vence);
+  if (!toca) return g.version;
+  g.intento = ahora;
+  const r = await fetchLatestBaileysVersion().catch((e) => ({ error: e }));
+  if (r && r.isLatest && Array.isArray(r.version)) {
+    if (String(g.version) !== String(r.version)) log(`WhatsApp Web: versión ${r.version.join('.')}`);
+    g.version = r.version; g.consultado = ahora; g.vieja = false;
+  } else {
+    log(`WhatsApp Web: GitHub no dio la versión (${(r && r.error && r.error.message) || 'sin respuesta'}); uso ${g.version ? 'la guardada ' + g.version.join('.') : 'la de la librería'}`);
+  }
+  guardarVersionWA(g);
+  return g.version;   // undefined = la de la librería
+}
+function marcarVersionVieja() { const g = leerVersionWA(); if (g.version && !g.vieja) { g.vieja = true; guardarVersionWA(g); } }
+
 async function conectar() {
   await cargarBaileys();
   if (!auth) auth = await useMultiFileAuthState(AUTH_DIR);
   const { state, saveCreds } = auth;
-  let version;
-  try { ({ version } = await fetchLatestBaileysVersion()); } catch (e) { /* usa la de la librería */ }
+  const version = await versionWhatsApp();
 
   // Nunca dos conexiones a la vez: se cierra la anterior antes de abrir otra
   if (sock) {
@@ -208,13 +233,15 @@ async function conectar() {
         if (vincular > -1) fs.rmSync(AUTH_DIR, { recursive: true, force: true });
         process.exit(2);
       }
-      log(`WhatsApp desconectado (${codigo || 'sin código'}) — reconecto en 10s`);
+      // 405 = WhatsApp rechaza la versión: se vuelve a preguntar a GitHub y se espera más entre intentos
+      if (codigo === 405) marcarVersionVieja();
+      log(`WhatsApp desconectado (${codigo || 'sin código'}) — reconecto en ${codigo === 405 ? 30 : 10}s`);
       // Una sola reconexión pendiente aunque lleguen varios "close" seguidos
       if (reconexion) return;
       reconexion = setTimeout(() => {
         reconexion = null;
         conectar().catch(e => log('Error al reconectar:', e.message));
-      }, 10000);
+      }, codigo === 405 ? 30000 : 10000);
     }
   });
 }
