@@ -99,7 +99,12 @@ function crear({ config, log, baileys, logger, getSock }) {
       const hijo = execFile(cmd, args, { cwd: dir, timeout: 180e3, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
         fs.rmSync(dir, { recursive: true, force: true });
         if (err) {
-          const detalle = String(stdout || '').slice(0, 300) || String(stderr || '').slice(0, 300);
+          // 13/12/2026: el motivo ("Failed to authenticate…") va en .result, más allá de los
+          // primeros 300 caracteres del JSON; sin él ERROR_SERVICIO no veía la caída de sesión.
+          let motivo = '';
+          try { motivo = String(JSON.parse(stdout).result || ''); } catch {}
+          const detalle = (motivo ? motivo.slice(0, 200) + ' | ' : '') +
+            (String(stdout || '').slice(0, 300) || String(stderr || '').slice(0, 300));
           return reject(new Error(`claude: ${err.killed ? 'tardó demasiado' : 'código ' + err.code} ${detalle}`));
         }
         try {
